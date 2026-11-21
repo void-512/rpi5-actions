@@ -52,11 +52,8 @@ jobs:
       - name: Build release archive
         id: build
         run: |
-          scratch="$HOME/.cache/codex-tmp/kernel-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir -p "$scratch"
-          sudo mount -t tmpfs -o "size=4G,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$scratch"
-          trap 'sudo umount "$scratch" && rmdir "$scratch"' EXIT
-          test "$(findmnt -n -o FSTYPE -T "$scratch")" = tmpfs
+          scratch="$(mktemp -d "$RUNNER_TEMP/kernel-XXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
           mkdir "$scratch/tmp"
           export TMPDIR="$scratch/tmp" TMP="$scratch/tmp" TEMP="$scratch/tmp"
           if ! bash .github/kernel/build.sh "$GITHUB_WORKSPACE/linux" "$scratch/build" "$OUTPUT_DIR"; then
