@@ -16,6 +16,8 @@ case "$1" in
     install -m 0644 "$BUILD_SCRIPT" "$work_dir/build.sh"
 
     mkdir -p "$docker_root"/{data,exec,client}
+    # Give recursive unmount a private mountpoint containing only this daemon's mounts.
+    sudo mount --bind --make-private -- "$docker_root" "$docker_root"
     printf '%s\n' '{"features":{"containerd-snapshotter":false},"log-driver":"none"}' \
       > "$docker_root/daemon.json"
     # The private data and exec roots also contain Docker's managed containerd.
@@ -84,6 +86,9 @@ case "$1" in
         printf '%s\n' '::error::The isolated Docker daemon did not stop.' >&2
         exit 1
       fi
+    fi
+    if mountpoint -q -- "$docker_root"; then
+      sudo umount --recursive -- "$docker_root"
     fi
     sudo rm -rf --one-file-system -- "$build_root"
     ;;
