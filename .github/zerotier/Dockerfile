@@ -33,10 +33,13 @@ WORKDIR /src
 RUN git clone --depth 1 --branch "$ZEROTIER_VERSION" https://github.com/zerotier/ZeroTierOne.git zerotier \
     && git clone --depth 1 --branch "v$MIMALLOC_VERSION" https://github.com/microsoft/mimalloc.git mimalloc
 
-# Upstream's ARM architecture and tuning flags would override -mcpu.
+# Keep the requested CPU tuning and preserve Prometheus's NaN and infinity handling.
 RUN clang --version \
     && sed -i 's/ -march=armv8-a+crypto -mtune=generic -mstrict-align/ -mstrict-align/g' zerotier/make-linux.mk \
-    && CARGO_BUILD_JOBS="$BUILD_JOBS" make -C zerotier -j"$BUILD_JOBS" ZT_CARGO_FLAGS='--release --locked' one \
+    && sed -i 's/^#include <math.h>$/#include <cmath>/' \
+         zerotier/ext/prometheus-cpp-lite-1.0/core/include/prometheus/text_serializer.h \
+    && CXXFLAGS="$CXXFLAGS -fno-finite-math-only" CARGO_BUILD_JOBS="$BUILD_JOBS" \
+         make -C zerotier -j"$BUILD_JOBS" ZT_CARGO_FLAGS='--release --locked' one \
     && install -Dm755 zerotier/zerotier-one /out/usr/sbin/zerotier-one \
     && ln -s zerotier-one /out/usr/sbin/zerotier-cli \
     && ln -s zerotier-one /out/usr/sbin/zerotier-idtool \
