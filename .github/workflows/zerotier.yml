@@ -1,0 +1,109 @@
+name: zerotier
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/zerotier.yml
+      - .github/zerotier/**
+  pull_request:
+    paths:
+      - .github/workflows/zerotier.yml
+      - .github/zerotier/**
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ZEROTIER_VERSION: '1.16.2'
+  MIMALLOC_VERSION: '3.7.2'
+  LLVM_MAJOR: '23'
+  BUILD_JOBS: '6'
+  CFLAGS: '-O3 -ffast-math -mcpu=cortex-a76 -flto --rtlib=compiler-rt'
+  CXXFLAGS: '-O3 -ffast-math -mcpu=cortex-a76 -flto -stdlib=libc++ --rtlib=compiler-rt --unwindlib=libunwind'
+  LDFLAGS: '-fuse-ld=lld -Wl,-O3 -Wl,--strip-all -Wl,--gc-sections'
+
+jobs:
+  image:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out build recipe
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set image name and check build storage
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          echo "IMAGE=ghcr.io/${OWNER,,}/zerotier" >> "$GITHUB_ENV"
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          filesystem=$(sudo findmnt --noheadings --output FSTYPE --target "$docker_root")
+          echo "Docker build storage is on $filesystem"
+          case "$filesystem" in
+            tmpfs|ramfs) exit 1 ;;
+          esac
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+
+      - name: Build ARM64 runtime image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .github/zerotier
+          platforms: linux/arm64
+          load: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ env.ZEROTIER_VERSION }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.ZEROTIER_VERSION }}
+          build-args: |
+            ZEROTIER_VERSION=${{ env.ZEROTIER_VERSION }}
+            MIMALLOC_VERSION=${{ env.MIMALLOC_VERSION }}
+            LLVM_MAJOR=${{ env.LLVM_MAJOR }}
+            BUILD_JOBS=${{ env.BUILD_JOBS }}
+            CFLAGS=${{ env.CFLAGS }}
+            CXXFLAGS=${{ env.CXXFLAGS }}
+            LDFLAGS=${{ env.LDFLAGS }}
+
+      - name: Check the runtime image
+        run: |
+          image="$IMAGE:$ZEROTIER_VERSION"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/arm64
+          test "$(docker run --rm --network none -e LD_BIND_NOW=1 "$image" -v)" = "$ZEROTIER_VERSION"
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec '
+            dependencies=$(ldd /usr/sbin/zerotier-one)
+            if printf "%s\n" "$dependencies" | grep -F "not found"; then exit 1; fi
+            printf "%s\n" "$dependencies" | grep -F "$LD_PRELOAD"
+            zerotier-idtool generate /tmp/identity.secret /tmp/identity.public
+            zerotier-idtool validate /tmp/identity.public
+          '
+          docker image inspect --format 'Runtime image size {{.Size}} bytes' "$image"
+
+      - name: Sign in to GitHub Container Registry
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish image tags
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          docker image tag "$IMAGE:$ZEROTIER_VERSION" "$IMAGE:latest"
+          docker image push "$IMAGE:$ZEROTIER_VERSION"
+          docker image push "$IMAGE:latest"
