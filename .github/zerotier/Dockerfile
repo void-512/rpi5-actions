@@ -69,7 +69,7 @@ RUN --mount=type=bind,from=build,source=/usr/share/keyrings/apt.llvm.org.asc,tar
     --mount=type=bind,from=build,source=/etc/apt/sources.list.d/llvm.list,target=/etc/apt/sources.list.d/llvm.list \
     apt-get update \
     && apt-get install -y --no-install-recommends -t "llvm-toolchain-resolute-$LLVM_MAJOR" \
-         "libc++1-$LLVM_MAJOR" "libc++abi1-$LLVM_MAJOR" "libunwind-$LLVM_MAJOR" libssl3t64 \
+         libc++1 libc++abi1 llvm-libunwind1 libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /out/ /
